@@ -142,7 +142,8 @@ Résultat de ce run dans le dashboard (http://localhost:8501) : **1 415 235 traj
 | **Silver** | `taxi_trips` : typé, dédoublonné, validé, enrichi (date, heure, jour, durée en min, vitesse, flag aéroport) | Delta, `trip_date` | `replaceWhere` sur la fenêtre traitée + `OPTIMIZE` |
 | | `quarantine/taxi_trips` : lignes écartées **avec motif, fichier source et jour d'origine** | Delta, `source_date` | `replaceWhere` sur la fenêtre |
 | | `_quality_reports/*.json` : résultat des contrôles qualité | JSON | n/a |
-| **Gold** | 4 tables de KPIs (voir ci-dessous) | Delta | Recalcul complet (`overwrite`) |
+| **Gold** | 4 tables de KPIs (voir ci-dessous) | Delta | Recalcul complet (`overwrite`), ou `MERGE` de `daily_revenue` en quotidien |
+| | `star/` : schéma en étoile, `fact_trips` + 4 dimensions (voir plus bas) | Delta, `fact_trips` partitionnée par `date_key` | Recalcul complet, ou `replaceWhere` des jours traités en quotidien |
 
 ### Tables Gold
 
@@ -152,6 +153,74 @@ Résultat de ce run dans le dashboard (http://localhost:8501) : **1 415 235 traj
 | `trip_duration_by_hour` | 1 ligne / jour de semaine × heure | Durée moyenne et médiane, vitesse : heatmap |
 | `top_pickup_areas` | Top N zones | Classement des zones de prise en charge, part du trafic, revenu |
 | `payment_type_breakdown` | 1 ligne / moyen de paiement | Mix de paiement, pourboire moyen |
+
+### Modèle dimensionnel (schéma en étoile)
+
+En plus des tables de KPIs, Gold publie un **schéma en étoile Kimball** dans `gold/star/`, pour une BI en libre-service : n'importe quel outil (Power BI, Tableau, Superset, SQL) peut croiser les mesures par date, zone, moyen de paiement ou compagnie, sans passer par Silver.
+
+```mermaid
+erDiagram
+    fact_trips }o--|| dim_date : date_key
+    fact_trips }o--|| dim_community_area : "pickup_area_key / dropoff_area_key"
+    fact_trips }o--|| dim_payment_type : payment_type_key
+    fact_trips }o--|| dim_company : company_key
+    fact_trips {
+        string trip_id
+        int date_key FK
+        int pickup_area_key FK
+        int dropoff_area_key FK
+        bigint payment_type_key FK
+        bigint company_key FK
+        decimal fare_tips_tolls_extras_trip_total
+        double trip_minutes_trip_miles
+    }
+    dim_date {
+        int date_key PK
+        date date
+        int year_quarter_month
+        string day_of_week
+        boolean is_weekend
+    }
+    dim_community_area {
+        int area_key PK
+        string area_name
+        boolean is_airport
+    }
+    dim_payment_type {
+        bigint payment_type_key PK
+        string payment_type
+    }
+    dim_company {
+        bigint company_key PK
+        string company_name
+    }
+```
+
+| Table | Grain | Lignes (T1 2023) |
+|---|---|---|
+| `fact_trips` | 1 trajet | 1 415 235 |
+| `dim_date` | 1 jour (calendrier continu) | 90 |
+| `dim_community_area` | 1 zone officielle + Unknown | 78 |
+| `dim_payment_type` | 1 moyen de paiement | 7 |
+| `dim_company` | 1 compagnie de taxi | 36 |
+
+- **Clés de substitution déterministes** : clé naturelle quand elle existe (`date_key` = `yyyymmdd`, numéro officiel de la zone), sinon un hash stable du libellé (`xxhash64`). Une même valeur donne toujours la même clé d'un run à l'autre : pas de table de correspondance à maintenir, et le modèle reste compatible avec le mode incrémental.
+- **Membre Unknown (clé -1)** : une zone absente ou hors référentiel, un libellé vide pointent vers lui. Aucun trajet n'est perdu par une jointure.
+- **Contrôlé avant publication** : la table de faits doit réconcilier avec Silver (nombre de trajets et revenu au centime), et l'intégrité référentielle est vérifiée (aucune clé orpheline), sinon `ReconciliationError`.
+- **Incrémental** : `fact_trips` est partitionnée par `date_key` ; le DAG quotidien ne remplace que les partitions du jour, les dimensions (petites) sont recalculées.
+
+```sql
+-- Revenu et pourboire moyen par compagnie, le week-end, au départ des aéroports
+SELECT c.company_name, COUNT(*) AS trips, SUM(f.trip_total) AS revenue, AVG(f.tips) AS avg_tip
+FROM fact_trips f
+JOIN dim_date d            ON f.date_key = d.date_key
+JOIN dim_community_area a  ON f.pickup_area_key = a.area_key
+JOIN dim_company c         ON f.company_key = c.company_key
+WHERE d.is_weekend AND a.is_airport
+GROUP BY c.company_name
+ORDER BY revenue DESC
+LIMIT 10;
+```
 
 ### Règles de nettoyage (Silver)
 
@@ -200,7 +269,7 @@ SELECT reject_reason, COUNT(*) FROM delta.`s3a://silver/quarantine/taxi_trips` G
 
 | Niveau | Fichiers | Ce qui est vérifié |
 |---|---|---|
-| **Unitaires** (62) | `tests/unit/` | Typage et parsing des horodatages, chaque règle de quarantaine, priorité des motifs, déduplication, lineage de quarantaine, contrat de schéma, KPIs Gold, contrôles qualité, réconciliation, pagination SODA (cas limites, boucle infinie, coupure réseau), protocole de commit et reprise Bronze, validation de la configuration |
+| **Unitaires** (68) | `tests/unit/` | Typage et parsing des horodatages, chaque règle de quarantaine, priorité des motifs, déduplication, lineage de quarantaine, contrat de schéma, KPIs Gold, schéma en étoile (membres Unknown, clés déterministes, calendrier continu, détection des clés orphelines), contrôles qualité, réconciliation, pagination SODA (cas limites, boucle infinie, coupure réseau), protocole de commit et reprise Bronze, validation de la configuration |
 | **Intégration stockage** | `tests/integration/test_storage_s3.py` | Vrai client boto3 contre un S3 simulé (moto) **et** le backend disque : même contrat, suppression des pages obsolètes à la ré-ingestion, détection d'une ingestion interrompue |
 | **Intégration bout en bout** | `tests/integration/test_pipeline_e2e.py` | API simulée → Bronze → Silver/quarantaine → qualité → Gold en **vrai Spark + Delta** : résultats attendus, idempotence, rejeu d'un seul jour, blocage de Gold par la qualité, refus d'un Bronze incomplet, **mode incrémental** (runs quotidiens = run complet, `MERGE` d'une correction tardive sans doublon) |
 | **Intégrité des DAGs** | `tests/integration/test_dag_integrity.py` | Import sans erreur, graphe de dépendances, politiques de retries, paramètres ; DAG quotidien : `@daily`, `catchup`, en pause à la création, Silver en `--merge` |
@@ -223,7 +292,7 @@ Les fonctions de transformation sont **pures** (DataFrame → DataFrame), ce qui
 │   ├── storage.py                     # interface ObjectStore : S3/MinIO ou disque local
 │   ├── lake.py                        # lecture/écriture Delta centralisée (replaceWhere, OPTIMIZE)
 │   ├── ingestion/                     # client SODA paginé + écriture Bronze (protocole de commit)
-│   ├── transformations/               # fonctions pures DataFrame -> DataFrame (silver, gold)
+│   ├── transformations/               # fonctions pures DataFrame -> DataFrame (silver, gold, star)
 │   ├── quality/checks.py              # contrôles qualité + réconciliation Gold
 │   └── jobs/                          # jobs Spark : lecture -> transformations -> écriture
 ├── config/pipeline.yaml               # fenêtre, seuils, tuning Spark
@@ -260,6 +329,7 @@ Principe : trois couches séparées. **Transformations pures** (aucune I/O) ← 
 - **Exposition sans Spark** : le dashboard lit Delta via `deltalake` (delta-rs) et propose du SQL via DuckDB. Léger, et ça montre que le format est ouvert et lisible hors Spark.
 - **Silver par lots de jours** plutôt qu'en une passe : sur un trimestre, une passe unique saturait la mémoire d'un laptop (pauses GC → timeouts Spark et Airflow). Le découpage borne la mémoire sans changer le résultat (testé avec 1 et 7 jours par lot).
 - **Deux DAGs** : le dataset est historique (2013-2023), d'où un DAG manuel paramétré pour traiter une période d'un coup. Le DAG `@daily` montre le fonctionnement de production : un jour par run, `catchup` pour le backfill, écritures par `MERGE`.
+- **Schéma en étoile en plus des tables de KPIs** : les tables de KPIs servent le dashboard (pré-agrégées, rapides) ; le schéma en étoile sert l'analyse libre (un trajet = une ligne de faits, croisable par toutes les dimensions). Clés de substitution par hash pour rester déterministes et incrémentales.
 - **Gold incrémental partiel** : seul `daily_revenue` est fusionné jour par jour. Le classement des zones, le profil horaire et le mix de paiement dépendent de tout l'historique : ils sont recalculés, ce qui reste peu coûteux à ce volume.
 
 ---
@@ -268,7 +338,7 @@ Principe : trois couches séparées. **Transformations pures** (aucune I/O) ← 
 
 - **Incrémental complet** : le DAG quotidien existe ; il resterait à rendre les tables Gold globales incrémentales (agrégats additifs stockés par jour puis cumulés) et à gérer les suppressions côté source (`whenNotMatchedBySourceDelete` borné à la fenêtre).
 - **Qualité plus riche** : Great Expectations ou Soda Core, contrôles de fraîcheur et de volumétrie vs J-1, branchement du callback d'échec sur Slack ou e-mail.
-- **Modélisation dimensionnelle** en Gold : `fact_trips` + `dim_date`, `dim_community_area`, `dim_company`, `dim_payment_type` (schéma en étoile Kimball) pour une BI en libre-service ; éventuellement dbt pour la couche SQL.
+- **Modélisation dimensionnelle plus poussée** : le schéma en étoile existe ; il resterait des dimensions à historique (SCD type 2, par exemple pour les compagnies), une dimension `dim_taxi`, et dbt pour versionner et tester la couche SQL.
 - **Ingestion parallèle** (dynamic task mapping Airflow, un mapping par jour ou par semaine) et checkpoint de reprise au niveau de la page.
 - **Observabilité** : métriques par run (lignes ingérées, ratio de rejet, durées) dans une table de monitoring, lineage OpenLineage.
 - **Gouvernance / sécurité** : catalogue (Hive Metastore ou Unity Catalog), secrets dans un vault, buckets chiffrés, `taxi_id` pseudonymisé.

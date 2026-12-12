@@ -110,8 +110,10 @@
   <text x="871" y="328" class="mono">trip_duration_by_hour</text>
   <text x="871" y="352" class="mono">top_pickup_areas</text>
   <text x="871" y="376" class="mono">payment_type_breakdown</text>
-  <text x="871" y="440" class="muted">complet ou MERGE par jour</text>
-  <text x="871" y="458" class="muted">réconcilié avec Silver</text>
+  <text x="871" y="400" class="mono">star/</text>
+  <text x="881" y="416" class="muted">fact_trips + 4 dimensions</text>
+  <text x="871" y="446" class="muted">complet ou MERGE par jour</text>
+  <text x="871" y="464" class="muted">réconcilié avec Silver</text>
 
   <!-- Exposition -->
   <text x="1120" y="212" class="band">EXPOSITION</text>

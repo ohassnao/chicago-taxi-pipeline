@@ -13,6 +13,7 @@ from taxi_pipeline.ingestion.soda_client import SodaClient
 from taxi_pipeline.jobs import bronze_to_silver, quality, silver_to_gold
 from taxi_pipeline.jobs.bronze_to_silver import QUARANTINE_TRIPS, SILVER_TRIPS, BronzeIncompleteError
 from taxi_pipeline.quality.checks import DataQualityError
+from taxi_pipeline.transformations.star import STAR_TABLES
 
 pytestmark = pytest.mark.integration
 
@@ -74,6 +75,12 @@ def test_end_to_end(delta_spark, local_config, batch_days):
 
     for table in silver_to_gold.GOLD_TABLES:
         assert read(delta_spark, cfg, "gold", table).count() > 0
+
+    fact = read(delta_spark, cfg, "gold", "star/fact_trips")
+    assert fact.count() == 10  # une ligne de faits par trajet Silver
+    assert read(delta_spark, cfg, "gold", "star/dim_date").count() == 2
+    for table in STAR_TABLES:
+        assert read(delta_spark, cfg, "gold", f"star/{table}").count() > 0
 
     report_file = Path(cfg.storage.local_root) / "silver" / quality.report_key(START, END)
     assert report_file.exists()
@@ -143,7 +150,7 @@ def test_daily_runs_match_a_full_window_run(delta_spark, local_config, tmp_path)
     run_pipeline(full_cfg, delta_spark, source_trips())  # un seul run sur la fenêtre
 
     assert read(delta_spark, daily_cfg, "silver", SILVER_TRIPS).count() == 10
-    for table in silver_to_gold.GOLD_TABLES:
+    for table in (*silver_to_gold.GOLD_TABLES, *(f"star/{t}" for t in STAR_TABLES)):
         incremental = sorted(read(delta_spark, daily_cfg, "gold", table).collect())
         assert incremental == sorted(read(delta_spark, full_cfg, "gold", table).collect()), table
 
