@@ -48,8 +48,8 @@
     <line x1="876" y1="126" x2="896" y2="126" class="line" marker-end="url(#arrow)"/>
     <path d="M107,140 V156 H958 V142" class="line" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
 
-    <text x="1050" y="120" class="muted">DAG chicago_taxi_pipeline</text>
-    <text x="1050" y="138" class="muted">params : start_date, end_date</text>
+    <text x="1050" y="120" class="muted">DAG manuel (fenêtre) + DAG @daily</text>
+    <text x="1050" y="138" class="muted">params · catchup (backfill)</text>
     <text x="1050" y="156" class="muted">retries · reprise · callback d'échec</text>
   </g>
 
@@ -98,7 +98,7 @@
   <text x="581" y="366" class="muted">lignes rejetées + motif</text>
   <text x="571" y="392" class="mono">_quality_reports/</text>
   <text x="581" y="410" class="muted">rapports JSON</text>
-  <text x="571" y="440" class="muted">replaceWhere par fenêtre</text>
+  <text x="571" y="440" class="muted">replaceWhere ou MERGE trip_id</text>
   <text x="571" y="458" class="muted">lots de 7 jours · OPTIMIZE</text>
 
   <!-- Gold -->
@@ -110,7 +110,7 @@
   <text x="871" y="328" class="mono">trip_duration_by_hour</text>
   <text x="871" y="352" class="mono">top_pickup_areas</text>
   <text x="871" y="376" class="mono">payment_type_breakdown</text>
-  <text x="871" y="440" class="muted">recalcul complet</text>
+  <text x="871" y="440" class="muted">complet ou MERGE par jour</text>
   <text x="871" y="458" class="muted">réconcilié avec Silver</text>
 
   <!-- Exposition -->

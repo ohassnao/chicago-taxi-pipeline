@@ -5,6 +5,9 @@
     python -m taxi_pipeline.cli silver  --start 2023-01-01 --end 2023-01-08
     python -m taxi_pipeline.cli quality --start 2023-01-01 --end 2023-01-08
     python -m taxi_pipeline.cli gold
+    # DAG quotidien : Silver par MERGE (upsert) et Gold incrémental sur la fenêtre
+    python -m taxi_pipeline.cli silver --start 2023-01-02 --end 2023-01-03 --merge
+    python -m taxi_pipeline.cli gold   --start 2023-01-02 --end 2023-01-03
 """
 
 from __future__ import annotations
@@ -30,8 +33,12 @@ def main(argv: list[str] | None = None) -> None:
     sub.choices["ingest"].add_argument(
         "--resume", action="store_true", help="ne pas re-télécharger les jours déjà commités (manifest présent)"
     )
+    sub.choices["silver"].add_argument(
+        "--merge", action="store_true", help="MERGE sur trip_id (upsert) au lieu de remplacer la fenêtre"
+    )
     sub.add_parser("ingest-reference")
-    sub.add_parser("gold")
+    # Sans fenêtre : recalcul complet ; avec --start/--end : mise à jour incrémentale de daily_revenue
+    _add_window(sub.add_parser("gold"))
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
@@ -53,7 +60,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "silver":
         from taxi_pipeline.jobs import bronze_to_silver
 
-        bronze_to_silver.run(cfg, start, end)
+        bronze_to_silver.run(cfg, start, end, merge=args.merge)
     elif args.command == "quality":
         from taxi_pipeline.jobs import quality
 
@@ -61,7 +68,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "gold":
         from taxi_pipeline.jobs import silver_to_gold
 
-        silver_to_gold.run(cfg)
+        if args.start or args.end:
+            silver_to_gold.run(cfg, start=start, end=end)
+        else:
+            silver_to_gold.run(cfg)
 
 
 if __name__ == "__main__":

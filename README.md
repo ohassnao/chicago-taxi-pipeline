@@ -45,6 +45,15 @@ Raccourcis équivalents : `make up`, `make run`, `make run-month`, `make test`, 
 
 Le DAG peut aussi être lancé depuis l'UI Airflow via **Trigger DAG w/ config** en modifiant `start_date` / `end_date`.
 
+**Deux DAGs, deux modes** :
+
+| DAG | Déclenchement | Fenêtre | Écriture Silver / Gold |
+|---|---|---|---|
+| `chicago_taxi_pipeline` | Manuel, paramétré | `start_date` → `end_date` (T1 2023 par défaut) | `replaceWhere` sur la fenêtre / recalcul complet |
+| `chicago_taxi_daily` | `@daily`, `catchup` sur 2023 | Le jour du run (`data_interval_start`) | `MERGE` sur `trip_id` / `MERGE` de `daily_revenue` sur `trip_date` |
+
+Le DAG quotidien est **en pause à la création**. Pour rejouer 2023 jour par jour (backfill), l'activer dans l'UI ou via `docker compose exec airflow-scheduler airflow dags unpause chicago_taxi_daily`. Ne pas faire tourner les deux DAGs en même temps : ils écrivent dans les mêmes tables Delta.
+
 **Tests** (aucun appel réseau : API et S3 simulés) :
 
 ```bash
@@ -54,22 +63,22 @@ make test-integration
 make lint               # ruff
 ```
 
-Résultat sur la version actuelle : **76 tests verts** (62 unitaires + 14 d'intégration) et lint propre.
+Résultat sur la version actuelle : **79 tests verts** (62 unitaires + 17 d'intégration) et lint propre.
 
 ```text
 $ make test
-collected 76 items
+collected 79 items
 
-tests/integration/test_dag_integrity.py ..                                    [  2%]
-tests/integration/test_pipeline_e2e.py ......                                 [ 10%]
-tests/integration/test_storage_s3.py ......                                   [ 18%]
-tests/unit/test_config.py ................                                    [ 39%]
-tests/unit/test_gold.py ....                                                  [ 44%]
-tests/unit/test_ingestion.py .............                                    [ 61%]
-tests/unit/test_quality.py .......                                            [ 71%]
-tests/unit/test_silver.py ......................                              [100%]
+tests/integration/test_dag_integrity.py ...                              [  3%]
+tests/integration/test_pipeline_e2e.py ........                          [ 13%]
+tests/integration/test_storage_s3.py ......                              [ 21%]
+tests/unit/test_config.py ................                               [ 41%]
+tests/unit/test_gold.py ....                                             [ 46%]
+tests/unit/test_ingestion.py .............                               [ 63%]
+tests/unit/test_quality.py .......                                       [ 72%]
+tests/unit/test_silver.py ......................                         [100%]
 
-============================ 76 passed in 211.53s (0:03:31) ============================
+======================== 79 passed in 349.93s (0:05:49) ========================
 
 $ make lint
 All checks passed!
@@ -174,14 +183,15 @@ SELECT reject_reason, COUNT(*) FROM delta.`s3a://silver/quarantine/taxi_trips` G
 | Pagination qui boucle (offset ignoré) | Garde-fou `MAX_PAGES_PER_WINDOW` → `PaginationError` |
 | Crash au milieu de l'ingestion d'un jour | Le `_manifest.json` est écrit **en dernier** (marqueur de commit). Silver refuse une fenêtre dont un jour n'a pas de manifest → `BronzeIncompleteError` explicite. Une relance réingère le jour proprement |
 | Relance d'une tâche ou de tout le DAG | **Idempotent** : Bronze vide le préfixe du jour, Silver/quarantaine utilisent `replaceWhere`, Gold est recalculé. Testé : deux runs donnent exactement les mêmes tables |
-| Correction de la source sur un jour | Rejouer uniquement ce jour : seules ses partitions sont remplacées (testé) |
+| Correction de la source sur un jour | Rejouer uniquement ce jour : seules ses partitions sont remplacées (testé). En mode quotidien, `MERGE` sur `trip_id` met à jour le trajet corrigé sans doublon, et `daily_revenue` est fusionné sur `trip_date` (testé) |
 | Ligne invalide, doublon, horodatage illisible | Quarantaine avec motif, le run continue |
 | Trop de lignes invalides | Contrôle qualité en échec, Gold non publié (testé) |
 | Agrégation Gold incohérente | Réconciliation Silver/Gold → `ReconciliationError` avant écriture |
 | Configuration incohérente (dates inversées, seuil > 100 %…) | `ConfigError` au démarrage, avec la liste des erreurs |
 | Fenêtre sans aucune donnée | `EmptyIngestionError` explicite plutôt qu'un Gold vide |
 | Grosse fenêtre (trimestre) sur un laptop | Silver traité **par lots de 7 jours** (`silver.batch_days`) : mémoire bornée, chaque lot est une transaction Delta. Timeouts Spark et seuil « zombie » d'Airflow adaptés à une machine chargée |
-| Deux runs simultanés | `max_active_runs=1` ; et toute écriture Delta est transactionnelle |
+| Deux runs simultanés | `max_active_runs=1` sur chaque DAG, DAG quotidien en pause à la création ; et toute écriture Delta est transactionnelle |
+| Pipeline en retard de plusieurs jours | `catchup=True` : Airflow rejoue chaque jour manquant dans l'ordre, un run par jour. Des runs quotidiens successifs donnent exactement les mêmes tables qu'un run unique sur la fenêtre (testé) |
 | Échec d'une tâche | `on_failure_callback` : log structuré `PIPELINE_FAILURE` (point d'accroche pour Slack ou e-mail) |
 
 ---
@@ -192,8 +202,8 @@ SELECT reject_reason, COUNT(*) FROM delta.`s3a://silver/quarantine/taxi_trips` G
 |---|---|---|
 | **Unitaires** (62) | `tests/unit/` | Typage et parsing des horodatages, chaque règle de quarantaine, priorité des motifs, déduplication, lineage de quarantaine, contrat de schéma, KPIs Gold, contrôles qualité, réconciliation, pagination SODA (cas limites, boucle infinie, coupure réseau), protocole de commit et reprise Bronze, validation de la configuration |
 | **Intégration stockage** | `tests/integration/test_storage_s3.py` | Vrai client boto3 contre un S3 simulé (moto) **et** le backend disque : même contrat, suppression des pages obsolètes à la ré-ingestion, détection d'une ingestion interrompue |
-| **Intégration bout en bout** | `tests/integration/test_pipeline_e2e.py` | API simulée → Bronze → Silver/quarantaine → qualité → Gold en **vrai Spark + Delta** : résultats attendus, idempotence, rejeu d'un seul jour, blocage de Gold par la qualité, refus d'un Bronze incomplet |
-| **Intégrité du DAG** | `tests/integration/test_dag_integrity.py` | Import sans erreur, graphe de dépendances, politiques de retries, paramètres |
+| **Intégration bout en bout** | `tests/integration/test_pipeline_e2e.py` | API simulée → Bronze → Silver/quarantaine → qualité → Gold en **vrai Spark + Delta** : résultats attendus, idempotence, rejeu d'un seul jour, blocage de Gold par la qualité, refus d'un Bronze incomplet, **mode incrémental** (runs quotidiens = run complet, `MERGE` d'une correction tardive sans doublon) |
+| **Intégrité des DAGs** | `tests/integration/test_dag_integrity.py` | Import sans erreur, graphe de dépendances, politiques de retries, paramètres ; DAG quotidien : `@daily`, `catchup`, en pause à la création, Silver en `--merge` |
 
 Les fonctions de transformation sont **pures** (DataFrame → DataFrame), ce qui les rend testables sans stockage. Le stockage passe par une interface `ObjectStore` (S3/MinIO ou disque local), ce qui permet de tester tout le pipeline sans Docker.
 
@@ -202,7 +212,9 @@ Les fonctions de transformation sont **pures** (DataFrame → DataFrame), ce qui
 ## 6. Organisation du code
 
 ```
-├── dags/chicago_taxi_pipeline.py      # DAG : orchestration uniquement, aucune logique métier
+├── dags/
+│   ├── chicago_taxi_pipeline.py       # DAG manuel sur une fenêtre (orchestration uniquement)
+│   └── chicago_taxi_daily.py          # DAG incrémental @daily : MERGE Silver/Gold, backfill 2023
 ├── src/taxi_pipeline/
 │   ├── cli.py                         # point d'entrée unique appelé par les tâches
 │   ├── config.py                      # YAML + variables d'environnement (secrets)
@@ -238,7 +250,8 @@ Principe : trois couches séparées. **Transformations pures** (aucune I/O) ← 
 - **Spark en mode local** plutôt qu'un cluster master/workers dans Compose : même API PySpark, beaucoup moins de complexité et de RAM pour ce volume. Le passage sur cluster ne change que `spark.master`.
 - **MinIO** comme stockage objet, pour reproduire un datalake S3/ADLS en local.
 - **Bronze en CSV brut, non modifié** : rejouabilité totale et traçabilité (`_manifest.json`, `_source_file` propagé jusqu'en Silver). Partitionnement par jour = granularité d'ingestion et de reprise.
-- **Delta Lake en Silver/Gold** : transactions ACID, `replaceWhere` pour des réécritures idempotentes d'une fenêtre, time travel, `OPTIMIZE` pour compacter les petits fichiers.
+- **Delta Lake en Silver/Gold** : transactions ACID, `replaceWhere` pour des réécritures idempotentes d'une fenêtre, `MERGE` pour l'incrémental, time travel, `OPTIMIZE` pour compacter les petits fichiers.
+- **`replaceWhere` en manuel, `MERGE` en quotidien** : `replaceWhere` reflète exactement la source sur la fenêtre (y compris les suppressions), idéal pour retraiter une période. `MERGE` sur `trip_id` est un upsert : il absorbe les corrections tardives sans doublon et ne touche que les lignes concernées. Le `MERGE` est borné à la fenêtre du run (`t.trip_date` dans la condition) pour que Delta ne lise que ces partitions.
 - **Lecture Bronze sans `inferSchema`** : tout en string puis typage explicite (plus rapide, déterministe, et une valeur mal formée devient un rejet tracé plutôt qu'un crash). Montants en `decimal(10,2)` pour éviter les erreurs d'arrondi des `double`.
 - **Idempotence partout** : relancer une même fenêtre donne le même résultat (Bronze : préfixe vidé ; Silver : `replaceWhere` ; Gold : recalcul complet, tables petites).
 - **Optimisations Spark** : partition pruning sur `trip_date`, AQE activé (coalescing, skew join), broadcast du référentiel (77 lignes), cache ciblé des DataFrames réutilisés (labellisé en Silver, Silver lu 4 fois en Gold).
@@ -246,13 +259,14 @@ Principe : trois couches séparées. **Transformations pures** (aucune I/O) ← 
 - **Manifest = marqueur de commit** en Bronze (même principe que le fichier `_SUCCESS` de Hadoop) : un lecteur ne voit jamais un jour à moitié écrit.
 - **Exposition sans Spark** : le dashboard lit Delta via `deltalake` (delta-rs) et propose du SQL via DuckDB. Léger, et ça montre que le format est ouvert et lisible hors Spark.
 - **Silver par lots de jours** plutôt qu'en une passe : sur un trimestre, une passe unique saturait la mémoire d'un laptop (pauses GC → timeouts Spark et Airflow). Le découpage borne la mémoire sans changer le résultat (testé avec 1 et 7 jours par lot).
-- **`schedule=None`** : le dataset est historique (2013-2023), donc déclenchement manuel paramétré.
+- **Deux DAGs** : le dataset est historique (2013-2023), d'où un DAG manuel paramétré pour traiter une période d'un coup. Le DAG `@daily` montre le fonctionnement de production : un jour par run, `catchup` pour le backfill, écritures par `MERGE`.
+- **Gold incrémental partiel** : seul `daily_revenue` est fusionné jour par jour. Le classement des zones, le profil horaire et le mix de paiement dépendent de tout l'historique : ils sont recalculés, ce qui reste peu coûteux à ce volume.
 
 ---
 
 ## 8. Avec plus de temps
 
-- **Incrémental planifié** : DAG quotidien basé sur `data_interval_start` (ingestion J-1) et `MERGE` Delta sur `trip_id` pour absorber les corrections tardives de la source.
+- **Incrémental complet** : le DAG quotidien existe ; il resterait à rendre les tables Gold globales incrémentales (agrégats additifs stockés par jour puis cumulés) et à gérer les suppressions côté source (`whenNotMatchedBySourceDelete` borné à la fenêtre).
 - **Qualité plus riche** : Great Expectations ou Soda Core, contrôles de fraîcheur et de volumétrie vs J-1, branchement du callback d'échec sur Slack ou e-mail.
 - **Modélisation dimensionnelle** en Gold : `fact_trips` + `dim_date`, `dim_community_area`, `dim_company`, `dim_payment_type` (schéma en étoile Kimball) pour une BI en libre-service ; éventuellement dbt pour la couche SQL.
 - **Ingestion parallèle** (dynamic task mapping Airflow, un mapping par jour ou par semaine) et checkpoint de reprise au niveau de la page.

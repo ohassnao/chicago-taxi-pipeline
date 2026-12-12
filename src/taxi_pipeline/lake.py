@@ -39,6 +39,38 @@ def write_delta(
     log.info("Delta écrit : %s%s", path, f" (replaceWhere: {replace_where})" if replace_where else "")
 
 
+def merge_delta(
+    spark: SparkSession,
+    df: DataFrame,
+    path: str,
+    *,
+    keys: list[str],
+    scope: str | None = None,
+    partition_by: str | None = None,
+) -> None:
+    """Upsert (MERGE) sur `keys` : met à jour les lignes existantes, insère les nouvelles.
+
+    - scope : prédicat sur la table cible (alias `t`), ex. la fenêtre traitée : Delta n'examine
+      que ces partitions au lieu de toute la table ;
+    - si la table n'existe pas encore, elle est créée par une écriture simple.
+    La source ne doit pas contenir de doublons sur `keys` (garanti par la déduplication Silver).
+    """
+    from delta.tables import DeltaTable
+
+    if not DeltaTable.isDeltaTable(spark, path):
+        write_delta(df, path, partition_by=partition_by)
+        return
+    condition = " AND ".join([f"t.{k} = s.{k}" for k in keys] + ([scope] if scope else []))
+    (
+        DeltaTable.forPath(spark, path).alias("t")
+        .merge(df.alias("s"), condition)
+        .whenMatchedUpdateAll()
+        .whenNotMatchedInsertAll()
+        .execute()
+    )
+    log.info("Delta MERGE : %s (clé %s%s)", path, keys, f", portée {scope}" if scope else "")
+
+
 def compact(spark: SparkSession, path: str, where: str | None = None) -> None:
     """OPTIMIZE : regroupe les petits fichiers produits par les écritures partitionnées."""
     from delta.tables import DeltaTable

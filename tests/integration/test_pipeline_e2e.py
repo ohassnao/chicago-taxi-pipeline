@@ -2,7 +2,7 @@
 sur un datalake local. Vérifie les résultats, l'idempotence, la reprise d'une fenêtre et les garde-fous."""
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -118,3 +118,47 @@ def test_silver_refuses_incomplete_bronze(delta_spark, local_config):
     ingest_trips(cfg, START, date(2023, 1, 3), client=client)  # seulement le jour 1
     with pytest.raises(BronzeIncompleteError, match="2023-01-03"):
         bronze_to_silver.run(cfg, START, END, spark=delta_spark)
+
+
+# --------------------------------------------------------------------------- mode incrémental (DAG quotidien)
+
+
+def run_daily(cfg, spark, trips, day):
+    """Ce que fait un run du DAG quotidien : un jour, Silver par MERGE, Gold incrémental."""
+    nxt = day + timedelta(days=1)
+    client = SodaClient(replace(cfg.source, page_size=3), session=FakeSodaSession(trips))
+    ingest_trips(cfg, day, nxt, client=client)
+    ingest_reference(cfg)
+    bronze_to_silver.run(cfg, day, nxt, spark=spark, merge=True)
+    quality.run(cfg, day, nxt, spark=spark)
+    silver_to_gold.run(cfg, spark=spark, start=day, end=nxt)
+
+
+def test_daily_runs_match_a_full_window_run(delta_spark, local_config, tmp_path):
+    daily_cfg = local_config
+    full_cfg = replace(local_config, storage=replace(local_config.storage, local_root=str(tmp_path / "lake_full")))
+
+    for day in (START, START + timedelta(days=1)):  # deux runs quotidiens successifs
+        run_daily(daily_cfg, delta_spark, source_trips(), day)
+    run_pipeline(full_cfg, delta_spark, source_trips())  # un seul run sur la fenêtre
+
+    assert read(delta_spark, daily_cfg, "silver", SILVER_TRIPS).count() == 10
+    for table in silver_to_gold.GOLD_TABLES:
+        incremental = sorted(read(delta_spark, daily_cfg, "gold", table).collect())
+        assert incremental == sorted(read(delta_spark, full_cfg, "gold", table).collect()), table
+
+
+def test_merge_upserts_late_corrections_without_duplicates(delta_spark, local_config):
+    cfg = local_config
+    run_daily(cfg, delta_spark, source_trips(), START)
+
+    corrected = [{**t, "trip_total": "99.00"} if t["trip_id"] == "a0" else t for t in source_trips()]
+    run_daily(cfg, delta_spark, corrected, START)  # la source corrige un trajet du jour déjà traité
+
+    silver = read(delta_spark, cfg, "silver", SILVER_TRIPS)
+    assert silver.count() == 6  # mise à jour, pas d'insertion en double
+    assert float(silver.where("trip_id = 'a0'").first().trip_total) == 99.0
+
+    day = read(delta_spark, cfg, "gold", "daily_revenue").where("trip_date = '2023-01-02'").collect()
+    assert len(day) == 1  # une seule ligne par jour après MERGE
+    assert float(day[0].total_revenue) == float(silver.agg({"trip_total": "sum"}).first()[0])
