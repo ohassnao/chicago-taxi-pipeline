@@ -1,5 +1,7 @@
 # Chicago Taxi Trips : pipeline de données médaillon
 
+[![CI](https://github.com/ohassnao/chicago-taxi-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/ohassnao/chicago-taxi-pipeline/actions/workflows/ci.yml)
+
 Pipeline de bout en bout, orchestré et reproductible en local, qui **ingère** les trajets de taxi de Chicago depuis l'API SODA, les **nettoie** avec PySpark et **expose** des KPIs prêts pour la BI.
 
 | Brique | Choix |
