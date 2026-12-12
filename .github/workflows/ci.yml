@@ -11,12 +11,13 @@ jobs:
       RUN_SPARK_INTEGRATION: "1"
       AIRFLOW_VERSION: "2.10.4"
       PYTHON_VERSION: "3.11"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -29,6 +30,8 @@ jobs:
         run: ruff check src tests dags dashboard
       - name: Unit tests
         run: pytest tests/unit
+      - name: Airflow metadata DB (SQLite, requise pour charger le DagBag)
+        run: airflow db migrate
       - name: Integration tests (S3 simulé, Spark + Delta, DAG Airflow)
         run: pytest tests/integration
       - name: Docker Compose config is valid
