@@ -1,0 +1,5 @@
+pyspark==3.5.3
+delta-spark==3.2.1
+boto3>=1.34
+requests>=2.31
+PyYAML>=6.0

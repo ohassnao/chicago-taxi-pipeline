@@ -1,0 +1,160 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1340" height="680" viewBox="0 0 1340 680" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Architecture du pipeline Chicago Taxi Trips</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#64748B"/>
+    </marker>
+    <style>
+      .h1 { font-size: 22px; font-weight: 700; fill: #0F172A; }
+      .sub { font-size: 13px; fill: #64748B; }
+      .band { font-size: 12px; font-weight: 700; fill: #334155; letter-spacing: 1px; }
+      .card-title { font-size: 15px; font-weight: 700; fill: #FFFFFF; letter-spacing: 1px; }
+      .card-sub { font-size: 11.5px; fill: #FFFFFF; opacity: 0.9; }
+      .txt { font-size: 12.5px; fill: #1E293B; }
+      .muted { font-size: 12px; fill: #64748B; }
+      .mono { font-family: Consolas, Menlo, monospace; font-size: 12px; fill: #1E293B; }
+      .chip { font-family: Consolas, Menlo, monospace; font-size: 12px; fill: #1E3A8A; }
+      .num { font-size: 12px; font-weight: 700; fill: #FFFFFF; }
+      .step { font-size: 12.5px; fill: #1E293B; }
+      .step-b { font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .line { stroke: #64748B; stroke-width: 1.6; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1340" height="680" fill="#FFFFFF"/>
+
+  <!-- Titre -->
+  <text x="30" y="40" class="h1">Chicago Taxi Trips · pipeline médaillon</text>
+  <text x="30" y="62" class="sub">Ingestion API → Bronze (CSV brut) → Silver (Delta) → Gold (Delta) → exposition BI, le tout orchestré par Airflow</text>
+
+  <!-- Bande orchestration -->
+  <rect x="30" y="80" width="1280" height="92" rx="10" fill="#EFF4FF" stroke="#BFD0F5"/>
+  <text x="44" y="100" class="band">ORCHESTRATION · APACHE AIRFLOW 2.10 · LOCALEXECUTOR · MÉTADONNÉES POSTGRESQL</text>
+
+  <g>
+    <rect x="40" y="112" width="135" height="28" rx="6" fill="#FFFFFF" stroke="#93B0EA"/>
+    <text x="107" y="131" class="chip" text-anchor="middle">ingest_reference</text>
+    <rect x="215" y="112" width="180" height="28" rx="6" fill="#FFFFFF" stroke="#93B0EA"/>
+    <text x="305" y="131" class="chip" text-anchor="middle">ingest_trips_to_bronze</text>
+    <rect x="458" y="112" width="135" height="28" rx="6" fill="#FFFFFF" stroke="#93B0EA"/>
+    <text x="525" y="131" class="chip" text-anchor="middle">bronze_to_silver</text>
+    <rect x="704" y="112" width="172" height="28" rx="6" fill="#FFFFFF" stroke="#93B0EA"/>
+    <text x="790" y="131" class="chip" text-anchor="middle">silver_quality_checks</text>
+    <rect x="898" y="112" width="120" height="28" rx="6" fill="#FFFFFF" stroke="#93B0EA"/>
+    <text x="958" y="131" class="chip" text-anchor="middle">silver_to_gold</text>
+
+    <line x1="395" y1="126" x2="456" y2="126" class="line" marker-end="url(#arrow)"/>
+    <line x1="593" y1="126" x2="702" y2="126" class="line" marker-end="url(#arrow)"/>
+    <line x1="876" y1="126" x2="896" y2="126" class="line" marker-end="url(#arrow)"/>
+    <path d="M107,140 V156 H958 V142" class="line" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+
+    <text x="1050" y="120" class="muted">DAG chicago_taxi_pipeline</text>
+    <text x="1050" y="138" class="muted">params : start_date, end_date</text>
+    <text x="1050" y="156" class="muted">retries · reprise · callback d'échec</text>
+  </g>
+
+  <!-- Sources -->
+  <text x="30" y="212" class="band">SOURCES</text>
+  <rect x="30" y="230" width="200" height="110" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <rect x="30" y="230" width="6" height="110" rx="3" fill="#475569"/>
+  <text x="48" y="258" class="step-b">API SODA</text>
+  <text x="48" y="280" class="txt">Chicago Open Data</text>
+  <text x="48" y="299" class="txt">Taxi Trips 2013-2023</text>
+  <text x="48" y="320" class="muted">CSV paginé ($limit/$offset)</text>
+
+  <rect x="30" y="370" width="200" height="110" rx="10" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <rect x="30" y="370" width="6" height="110" rx="3" fill="#475569"/>
+  <text x="48" y="398" class="step-b">Référentiel</text>
+  <text x="48" y="420" class="txt">77 community areas</text>
+  <text x="48" y="439" class="txt">de Chicago</text>
+  <text x="48" y="460" class="muted">CSV versionné (data/)</text>
+
+  <!-- Datalake MinIO -->
+  <rect x="270" y="190" width="810" height="310" rx="12" fill="#FAFAF9" stroke="#A8A29E" stroke-dasharray="6 4"/>
+  <text x="290" y="212" class="band">DATALAKE · MINIO (COMPATIBLE S3) · BUCKETS bronze / silver / gold</text>
+
+  <!-- Bronze -->
+  <rect x="295" y="230" width="200" height="250" rx="10" fill="#FFFFFF" stroke="#C08552"/>
+  <path d="M295,240 a10,10 0 0 1 10,-10 h180 a10,10 0 0 1 10,10 v40 h-200 z" fill="#A0612B"/>
+  <text x="311" y="252" class="card-title">BRONZE</text>
+  <text x="311" y="270" class="card-sub">brut, non modifié · CSV</text>
+  <text x="311" y="304" class="mono">taxi_trips/</text>
+  <text x="321" y="322" class="mono">trip_date=YYYY-MM-DD/</text>
+  <text x="331" y="340" class="mono">part-*.csv</text>
+  <text x="331" y="358" class="mono">_manifest.json</text>
+  <text x="311" y="384" class="mono">reference/</text>
+  <text x="321" y="402" class="mono">community_areas.csv</text>
+  <text x="311" y="440" class="muted">manifest écrit en dernier</text>
+  <text x="311" y="458" class="muted">= marqueur de commit du jour</text>
+
+  <!-- Silver -->
+  <rect x="555" y="230" width="200" height="250" rx="10" fill="#FFFFFF" stroke="#94A3B8"/>
+  <path d="M555,240 a10,10 0 0 1 10,-10 h180 a10,10 0 0 1 10,10 v40 h-200 z" fill="#64748B"/>
+  <text x="571" y="252" class="card-title">SILVER</text>
+  <text x="571" y="270" class="card-sub">nettoyé, typé · Delta Lake</text>
+  <text x="571" y="304" class="mono">taxi_trips</text>
+  <text x="581" y="322" class="muted">partition trip_date</text>
+  <text x="571" y="348" class="mono">quarantine/taxi_trips</text>
+  <text x="581" y="366" class="muted">lignes rejetées + motif</text>
+  <text x="571" y="392" class="mono">_quality_reports/</text>
+  <text x="581" y="410" class="muted">rapports JSON</text>
+  <text x="571" y="440" class="muted">replaceWhere par fenêtre</text>
+  <text x="571" y="458" class="muted">lots de 7 jours · OPTIMIZE</text>
+
+  <!-- Gold -->
+  <rect x="855" y="230" width="200" height="250" rx="10" fill="#FFFFFF" stroke="#D4A72C"/>
+  <path d="M855,240 a10,10 0 0 1 10,-10 h180 a10,10 0 0 1 10,10 v40 h-200 z" fill="#B7891A"/>
+  <text x="871" y="252" class="card-title">GOLD</text>
+  <text x="871" y="270" class="card-sub">KPIs prêts pour la BI · Delta</text>
+  <text x="871" y="304" class="mono">daily_revenue</text>
+  <text x="871" y="328" class="mono">trip_duration_by_hour</text>
+  <text x="871" y="352" class="mono">top_pickup_areas</text>
+  <text x="871" y="376" class="mono">payment_type_breakdown</text>
+  <text x="871" y="440" class="muted">recalcul complet</text>
+  <text x="871" y="458" class="muted">réconcilié avec Silver</text>
+
+  <!-- Exposition -->
+  <text x="1120" y="212" class="band">EXPOSITION</text>
+  <rect x="1120" y="230" width="190" height="250" rx="10" fill="#FFFFFF" stroke="#7FA6F0"/>
+  <path d="M1120,240 a10,10 0 0 1 10,-10 h170 a10,10 0 0 1 10,10 v40 h-190 z" fill="#2F5FD0"/>
+  <text x="1136" y="252" class="card-title">DASHBOARD</text>
+  <text x="1136" y="270" class="card-sub">Streamlit · :8501</text>
+  <text x="1136" y="306" class="txt">KPIs et graphiques Gold</text>
+  <text x="1136" y="330" class="txt">Explorateur SQL DuckDB</text>
+  <text x="1136" y="354" class="txt">Lecture Delta via</text>
+  <text x="1136" y="372" class="txt">delta-rs, sans Spark</text>
+  <text x="1136" y="440" class="muted">le format Delta reste</text>
+  <text x="1136" y="458" class="muted">ouvert, lisible hors Spark</text>
+
+  <!-- Flux -->
+  <line x1="230" y1="285" x2="293" y2="285" class="line" marker-end="url(#arrow)"/>
+  <line x1="230" y1="425" x2="293" y2="425" class="line" marker-end="url(#arrow)"/>
+  <line x1="495" y1="355" x2="553" y2="355" class="line" marker-end="url(#arrow)"/>
+  <line x1="755" y1="355" x2="853" y2="355" class="line" marker-end="url(#arrow)"/>
+  <line x1="1055" y1="355" x2="1118" y2="355" class="line" marker-end="url(#arrow)"/>
+
+  <circle cx="258" cy="285" r="12" fill="#0F172A"/><text x="258" y="289.5" class="num" text-anchor="middle">1</text>
+  <circle cx="525" cy="355" r="12" fill="#0F172A"/><text x="525" y="359.5" class="num" text-anchor="middle">2</text>
+  <path d="M790,340 L805,355 L790,370 L775,355 z" fill="#D97706"/><text x="790" y="359.5" class="num" text-anchor="middle">3</text>
+  <circle cx="826" cy="355" r="12" fill="#0F172A"/><text x="826" y="359.5" class="num" text-anchor="middle">4</text>
+  <circle cx="1100" cy="355" r="12" fill="#0F172A"/><text x="1100" y="359.5" class="num" text-anchor="middle">5</text>
+
+  <!-- Légende des étapes -->
+  <line x1="30" y1="522" x2="1310" y2="522" stroke="#E2E8F0"/>
+  <circle cx="42" cy="550" r="10" fill="#0F172A"/><text x="42" y="554" class="num" text-anchor="middle">1</text>
+  <text x="62" y="554" class="step"><tspan class="step-b">Ingestion Python</tspan> : pagination stable, retries par page, contrat de schéma, reprise au jour en échec</text>
+  <circle cx="42" cy="580" r="10" fill="#0F172A"/><text x="42" y="584" class="num" text-anchor="middle">2</text>
+  <text x="62" y="584" class="step"><tspan class="step-b">PySpark</tspan> : typage explicite, déduplication, règles de validation → quarantaine tracée</text>
+  <path d="M42,600 L52,610 L42,620 L32,610 z" fill="#D97706"/><text x="42" y="614" class="num" text-anchor="middle">3</text>
+  <text x="62" y="614" class="step"><tspan class="step-b">Contrôles qualité bloquants</tspan> : volume, unicité, non-nuls, montants, reject_ratio ≤ 25 %</text>
+
+  <circle cx="702" cy="550" r="10" fill="#0F172A"/><text x="702" y="554" class="num" text-anchor="middle">4</text>
+  <text x="722" y="554" class="step"><tspan class="step-b">PySpark</tspan> : jointure référentiel (broadcast), agrégations, réconciliation Silver/Gold</text>
+  <circle cx="702" cy="580" r="10" fill="#0F172A"/><text x="702" y="584" class="num" text-anchor="middle">5</text>
+  <text x="722" y="584" class="step"><tspan class="step-b">Exposition</tspan> : lecture Delta sans Spark (delta-rs) + SQL ad hoc DuckDB</text>
+  <text x="722" y="614" class="muted">Gold n'est publié que si l'étape 3 passe : la BI ne voit jamais de données douteuses.</text>
+
+  <!-- Pied -->
+  <rect x="30" y="638" width="1280" height="30" rx="6" fill="#F1F5F9"/>
+  <text x="44" y="658" class="muted"><tspan font-weight="700" fill="#334155">Docker Compose</tspan> · postgres · minio · minio-init (buckets) · airflow-init · airflow-webserver :8080 · airflow-scheduler · dashboard :8501</text>
+</svg>

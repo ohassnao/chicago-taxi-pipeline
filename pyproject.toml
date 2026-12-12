@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "taxi-pipeline"
+version = "1.0.0"
+description = "Pipeline médaillon Chicago Taxi Trips (Airflow + PySpark + Delta Lake + MinIO)"
+requires-python = ">=3.10"
+dependencies = ["pyspark==3.5.3", "delta-spark==3.2.1", "boto3>=1.34", "requests>=2.31", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "moto[s3]>=5.0", "ruff>=0.6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]
+addopts = "-ra"
+markers = ["integration: tests d'intégration (stockage S3 simulé, Spark + Delta, DAG Airflow)"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["taxi_pipeline", "helpers"]

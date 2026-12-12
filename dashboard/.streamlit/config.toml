@@ -1,0 +1,12 @@
+[theme]
+base = "light"
+primaryColor = "#2F5FD0"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F6FA"
+textColor = "#0F172A"
+
+[client]
+toolbarMode = "viewer"  # masque le bouton Deploy
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,47 @@
+# Configuration du pipeline Chicago Taxi Trips.
+# Les secrets (identifiants MinIO, token SODA) viennent des variables d'environnement, jamais de ce fichier.
+
+source:
+  # API SODA du portail open data de Chicago (dataset "Taxi Trips 2013-2023")
+  dataset_url: "https://data.cityofchicago.org/resource/wrvz-psew.csv"
+  timestamp_column: "trip_start_timestamp"
+  order_column: "trip_id"          # tri stable, indispensable pour paginer avec $offset
+  page_size: 50000                 # lignes par appel API
+  timeout_seconds: 180
+  # Fenêtre par défaut : T1 2023 (end_date exclusive). Surchargeable au déclenchement du DAG.
+  start_date: "2023-01-01"
+  end_date: "2023-04-01"
+
+storage:
+  bronze_bucket: "bronze"
+  silver_bucket: "silver"
+  gold_bucket: "gold"
+
+cleaning_rules:
+  max_trip_seconds: 21600          # 6 h : au-delà, compteur oublié / erreur capteur
+  max_trip_miles: 300
+  max_trip_total: 1000             # en dollars
+
+quality:
+  min_rows: 1
+  max_reject_ratio: 0.25           # le DAG échoue si plus de 25 % des lignes sont rejetées
+
+gold:
+  top_n_pickup_areas: 20
+
+silver:
+  # Silver traite la fenêtre par lots de N jours : la mémoire utilisée reste bornée
+  # quelle que soit la taille de la fenêtre (un trimestre = 13 lots d'une semaine).
+  batch_days: 7
+
+spark:
+  # Spark tourne dans le même conteneur que le scheduler Airflow : on lui laisse des ressources
+  master: "local[2]"
+  driver_memory: "2g"
+  shuffle_partitions: 8
+  extra_conf:
+    # Tolérance aux pauses GC sur une machine chargée (Docker Desktop / WSL2)
+    spark.network.timeout: "600s"
+    spark.executor.heartbeatInterval: "60s"
+    spark.rpc.askTimeout: "600s"
+    spark.sql.files.maxPartitionBytes: "64m"
