@@ -63,22 +63,23 @@ make test-integration
 make lint               # ruff
 ```
 
-Résultat sur la version actuelle : **79 tests verts** (62 unitaires + 17 d'intégration) et lint propre.
+Résultat sur la version actuelle : **85 tests verts** (68 unitaires + 17 d'intégration) et lint propre.
 
 ```text
 $ make test
-collected 79 items
+collected 85 items
 
 tests/integration/test_dag_integrity.py ...                              [  3%]
-tests/integration/test_pipeline_e2e.py ........                          [ 13%]
-tests/integration/test_storage_s3.py ......                              [ 21%]
-tests/unit/test_config.py ................                               [ 41%]
-tests/unit/test_gold.py ....                                             [ 46%]
-tests/unit/test_ingestion.py .............                               [ 63%]
-tests/unit/test_quality.py .......                                       [ 72%]
-tests/unit/test_silver.py ......................                         [100%]
+tests/integration/test_pipeline_e2e.py ........                          [ 12%]
+tests/integration/test_storage_s3.py ......                              [ 20%]
+tests/unit/test_config.py ................                               [ 38%]
+tests/unit/test_gold.py ....                                             [ 43%]
+tests/unit/test_ingestion.py .............                               [ 58%]
+tests/unit/test_quality.py .......                                       [ 67%]
+tests/unit/test_silver.py ......................                         [ 92%]
+tests/unit/test_star.py ......                                           [100%]
 
-======================== 79 passed in 349.93s (0:05:49) ========================
+======================== 85 passed in 527.81s (0:08:47) ========================
 
 $ make lint
 All checks passed!
@@ -299,7 +300,7 @@ Les fonctions de transformation sont **pures** (DataFrame → DataFrame), ce qui
 ├── data/reference/community_areas.csv
 ├── dashboard/                         # couche d'exposition (Streamlit + DuckDB)
 ├── tests/
-│   ├── unit/                          # 62 tests, fonctions pures
+│   ├── unit/                          # 68 tests, fonctions pures
 │   ├── integration/                   # S3 simulé, pipeline Spark + Delta complet, DAG
 │   └── helpers.py                     # données de test + API SODA simulée
 ├── .github/workflows/ci.yml           # lint + tests à chaque push
